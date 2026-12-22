@@ -1,0 +1,317 @@
+
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saper 2.0</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;min-height:100vh;
+ background:linear-gradient(135deg,#101827,#263c58);
+ color:white;font-family:Arial,sans-serif;
+ display:flex;justify-content:center;align-items:center;
+ padding:20px;
+}
+.panel{
+ width:min(100%,850px);
+ background:#19283b;border:1px solid #40536c;
+ border-radius:20px;padding:25px;
+ box-shadow:0 15px 50px #0008;
+ text-align:center;
+}
+h1{font-size:38px;margin:5px;color:#ffe27a}
+.subtitle{color:#aabbd0;margin-bottom:25px}
+button{
+ border:0;border-radius:10px;padding:12px 20px;
+ font-size:15px;font-weight:bold;cursor:pointer;
+ transition:.15s;
+}
+button:hover{filter:brightness(1.15);transform:scale(1.03)}
+.difficulty{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.difficulty button{background:#344a65;color:white}
+.difficulty button.active{background:#e2a936;color:#182334}
+.stats{
+ display:flex;justify-content:space-between;gap:10px;
+ margin:18px 0;padding:13px;
+ background:#101c2b;border-radius:12px;
+}
+.stat{font-size:17px;font-weight:bold}
+#board{
+ display:grid;gap:3px;justify-content:center;
+ margin:15px auto;overflow:auto;
+}
+.cell{
+ width:32px;height:32px;padding:0;
+ background:#71859d;color:white;
+ border-radius:5px;font-size:17px;
+ box-shadow:inset 0 -3px #34485f;
+}
+.cell.open{
+ background:#d7dfeb;color:#172337;
+ box-shadow:none;
+}
+.cell.mine{background:#e65a5a}
+.cell.flag{background:#e2a936}
+.cell:disabled{cursor:default;transform:none;filter:none}
+#message{font-size:20px;font-weight:bold;min-height:28px;margin:12px}
+#restart{background:#e2a936;color:#19283b}
+#menu{background:#405a78;color:white;margin-left:8px}
+.hidden{display:none!important}
+.howto{color:#aebdd0;font-size:13px;margin-top:18px}
+@media(max-width:600px){
+ .panel{padding:14px}
+ .cell{width:24px;height:24px;font-size:13px}
+ h1{font-size:30px}
+ .stats{font-size:13px}
+}
+</style>
+</head>
+<body>
+<div class="panel">
+ <h1>💣 SAPER 2.0</h1>
+ <div class="subtitle">Sprawdź swoją spostrzegawczość!</div>
+
+ <div id="menuScreen">
+  <h2>Wybierz poziom trudności</h2>
+  <div class="difficulty">
+   <button onclick="startGame('easy')">🟢 Łatwy</button>
+   <button onclick="startGame('medium')">🟡 Średni</button>
+   <button onclick="startGame('hard')">🔴 Trudny</button>
+  </div>
+  <p class="howto">
+   Lewy przycisk – odkryj pole<br>
+   Prawy przycisk – postaw lub zdejmij flagę 🚩
+  </p>
+ </div>
+
+ <div id="gameScreen" class="hidden">
+  <div class="stats">
+   <div class="stat">💣 <span id="mines">10</span></div>
+   <div class="stat">🚩 <span id="flags">0</span></div>
+   <div class="stat">⏱️ <span id="timer">0</span>s</div>
+  </div>
+
+  <div id="board"></div>
+  <div id="message"></div>
+
+  <button id="restart" onclick="restartGame()">🔄 Nowa gra</button>
+  <button id="menu" onclick="showMenu()">🏠 Menu</button>
+ </div>
+</div>
+
+<script>
+const levels={
+ easy:{rows:9,cols:9,mines:10},
+ medium:{rows:16,cols:16,mines:40},
+ hard:{rows:16,cols:30,mines:99}
+};
+
+let rows,cols,mineCount,grid,ended,firstMove;
+let flags=0,seconds=0,timer=null;
+
+const $=id=>document.getElementById(id);
+
+function showMenu(){
+ clearInterval(timer);
+ $('menuScreen').classList.remove('hidden');
+ $('gameScreen').classList.add('hidden');
+}
+
+function startGame(level){
+ const config=levels[level];
+ rows=config.rows;
+ cols=config.cols;
+ mineCount=config.mines;
+ flags=0;
+ seconds=0;
+ ended=false;
+ firstMove=true;
+ grid=[];
+ clearInterval(timer);
+
+ for(let r=0;r<rows;r++){
+  grid[r]=[];
+  for(let c=0;c<cols;c++){
+   grid[r][c]={
+    mine:false,open:false,flag:false,count:0
+   };
+  }
+ }
+
+ $('menuScreen').classList.add('hidden');
+ $('gameScreen').classList.remove('hidden');
+ $('message').textContent='Powodzenia!';
+ $('mines').textContent=mineCount;
+ $('flags').textContent=0;
+ $('timer').textContent=0;
+
+ $('board').style.gridTemplateColumns=
+  `repeat(${cols},${cols>20?24:32}px)`;
+
+ render();
+}
+
+function restartGame(){
+ const active=cols===9?'easy':
+  cols===16&&rows===16?'medium':'hard';
+ startGame(active);
+}
+
+function placeMines(safeR,safeC){
+ let placed=0;
+ while(placed<mineCount){
+  const r=Math.floor(Math.random()*rows);
+  const c=Math.floor(Math.random()*cols);
+
+  // Pierwsze odkryte pole i sąsiedzi są bezpieczne
+  if(Math.abs(r-safeR)<=1&&Math.abs(c-safeC)<=1)continue;
+  if(grid[r][c].mine)continue;
+
+  grid[r][c].mine=true;
+  placed++;
+ }
+
+ for(let r=0;r<rows;r++){
+  for(let c=0;c<cols;c++){
+   if(grid[r][c].mine)continue;
+   grid[r][c].count=getNeighbors(r,c)
+    .filter(([nr,nc])=>grid[nr][nc].mine).length;
+  }
+ }
+}
+
+function getNeighbors(r,c){
+ const result=[];
+ for(let dr=-1;dr<=1;dr++){
+  for(let dc=-1;dc<=1;dc++){
+   if(!dr&&!dc)continue;
+   const nr=r+dr,nc=c+dc;
+   if(nr>=0&&nr<rows&&nc>=0&&nc<cols){
+    result.push([nr,nc]);
+   }
+  }
+ }
+ return result;
+}
+
+function render(){
+ const board=$('board');
+ board.innerHTML='';
+
+ for(let r=0;r<rows;r++){
+  for(let c=0;c<cols;c++){
+   const cell=grid[r][c];
+   const btn=document.createElement('button');
+   btn.className='cell';
+
+   if(cell.open){
+    btn.classList.add('open');
+    if(cell.mine){
+     btn.textContent='💣';
+     btn.classList.add('mine');
+    }else if(cell.count){
+     btn.textContent=cell.count;
+     const colors=['','#1976d2','#299b50',
+      '#dc453d','#7a43c2','#a85a25',
+      '#168b91','#111','#666'];
+     btn.style.color=colors[cell.count];
+    }
+   }else if(cell.flag){
+    btn.textContent='🚩';
+    btn.classList.add('flag');
+   }
+
+   btn.addEventListener('click',()=>reveal(r,c));
+   btn.addEventListener('contextmenu',e=>{
+    e.preventDefault();
+    toggleFlag(r,c);
+   });
+
+   board.appendChild(btn);
+  }
+ }
+}
+
+function reveal(r,c){
+ if(ended)return;
+ const cell=grid[r][c];
+ if(cell.open||cell.flag)return;
+
+ if(firstMove){
+  placeMines(r,c);
+  firstMove=false;
+  timer=setInterval(()=>{
+   seconds++;
+   $('timer').textContent=seconds;
+  },1000);
+ }
+
+ if(cell.mine){
+  cell.open=true;
+  ended=true;
+  clearInterval(timer);
+  revealAll();
+  $('message').textContent='💥 Koniec gry! Spróbuj ponownie.';
+  render();
+  return;
+ }
+
+ flood(r,c);
+ render();
+ checkWin();
+}
+
+function flood(r,c){
+ const cell=grid[r][c];
+ if(cell.open||cell.flag||cell.mine)return;
+
+ cell.open=true;
+
+ if(cell.count===0){
+  for(const [nr,nc] of getNeighbors(r,c)){
+   flood(nr,nc);
+  }
+ }
+}
+
+function toggleFlag(r,c){
+ if(ended)return;
+ const cell=grid[r][c];
+ if(cell.open)return;
+
+ cell.flag=!cell.flag;
+ flags+=cell.flag?1:-1;
+ $('flags').textContent=flags;
+ render();
+}
+
+function revealAll(){
+ for(let r=0;r<rows;r++){
+  for(let c=0;c<cols;c++){
+   if(grid[r][c].mine)grid[r][c].open=true;
+  }
+ }
+}
+
+function checkWin(){
+ let opened=0;
+ for(let r=0;r<rows;r++){
+  for(let c=0;c<cols;c++){
+   if(grid[r][c].open)opened++;
+  }
+ }
+
+ if(opened===rows*cols-mineCount){
+  ended=true;
+  clearInterval(timer);
+  $('message').textContent=
+   '🏆 WYGRANA! Czas: '+seconds+' sekund!';
+ }
+}
+
+showMenu();
+</script>
+</body>
+</html>
